@@ -43,7 +43,6 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const uuid = crypto.randomUUID().slice(0, 6);
     setSessionId(uuid);
   }, []);
