@@ -20,6 +20,7 @@ New to Codenames? Here's a 3-minute [video](https://www.youtube.com/watch?v=WErB
 - See AI play a game with a custom set of words and a custom board (If you just finished playing a game, see how AI would have played it)
 - Replay previous games ( Currently this is suppored only for a test game )
 - Add your own API key to use OpenAI models
+- [Benchmark one clue for eight or nine words](scripts/README.md)
 
 Custom Game input:
 <img width="757" alt="Screenshot 2025-01-01 at 20 40 27" src="https://github.com/user-attachments/assets/9c60b324-c29b-4608-a5ba-da0664b20564" />
