@@ -4,38 +4,28 @@ import { useState, useEffect } from "react";
 import GameBoard from "@/components/GameBoard";
 import { CardType, GameState, GameTurn } from "@/types/game";
 import {
-  generateInitialGameState,
   delay,
-  generateCardTypes,
+  generateInitialGameState,
   saveGameToFile,
 } from "@/utils/gameUtils";
+import { playAIStep } from "@/utils/aiTurn";
 import SpymasterView from "@/components/SpymasterView";
 import GameHistory from "@/components/GameHistory";
 import GitHubLink from "@/components/GitHubLink";
 import CustomGameDialog from "@/components/CustomGameDialog";
-import { Switch } from "@/components/ui/switch";
-import { WORD_LIST } from "@/data/wordsList";
 import testGame from "@/data/testGame2.json";
-import { ClueResponse, GuessResponse } from "@/types/requests";
 import { getStoredApiKey } from "@/utils/encryption";
 import ApiKeyDialog from "@/components/ApiKeyDialog";
 import { SettingsIcon, HomeIcon } from "lucide-react";
 
 export default function Home() {
   const [gameState, setGameState] = useState<GameState | null>(null);
-  const [isProcessingTurn, setIsProcessingTurn] = useState(false);
   const [isGameStarted, setIsGameStarted] = useState(false);
-  const [isGameEnded, setIsGameEnded] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [isTurnEnded, setIsTurnEnded] = useState(true);
-  const [gameSetup, setGameSetup] = useState<{
-    words: string[];
-    cardTypes: CardType[];
-  } | null>(null);
+  const [turnError, setTurnError] = useState<string | null>(null);
   const [isReplaying, setIsReplaying] = useState(false);
   const [isReplayEnd, setIsReplayEnd] = useState(false);
   const [sessionId, setSessionId] = useState<string>("");
-  const [isO1, setIsO1] = useState(false);
   const [apiKeyDialogOpen, setApiKeyDialogOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<"start" | "custom" | null>(
     null,
@@ -43,74 +33,59 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
-    const uuid = crypto.randomUUID().slice(0, 6);
-    setSessionId(uuid);
-  }, []);
-
-  const handleCustomGame = (words: string[], cardTypes: CardType[]) => {
-    // Save the setup
-    setGameSetup({ words, cardTypes });
-
-    // Initialize the game state immediately
-    setGameState(
-      generateInitialGameState({
-        words,
-        cardTypes,
-      }),
-    );
-
-    // Start the game and close the dialog
-    setIsGameStarted(true);
-    setDialogOpen(false);
-  };
-
-  const handleStartGame = () => {
-    if (!gameSetup) {
-      const randomWords = [...WORD_LIST]
-        .sort(() => Math.random() - 0.5)
-        .slice(0, 25);
-      const randomTypes = generateCardTypes();
-
-      setGameState(
-        generateInitialGameState({
-          words: randomWords,
-          cardTypes: randomTypes,
-        }),
-      );
-    } else {
-      setGameState(
-        generateInitialGameState({
-          words: gameSetup.words,
-          cardTypes: gameSetup.cardTypes,
-        }),
-      );
-    }
-    setIsGameStarted(true);
-  };
-
-  useEffect(() => {
     setGameState(generateInitialGameState());
   }, []);
 
-  // Update the auto-turn effect to check for isGameStarted
+  function startGame(initialState: GameState) {
+    setSessionId(crypto.randomUUID());
+    setGameState(initialState);
+    setIsGameStarted(true);
+  }
+
+  const handleCustomGame = (words: string[], cardTypes: CardType[]) => {
+    startGame(generateInitialGameState({ words, cardTypes }));
+    setDialogOpen(false);
+  };
+
+  const handleStartGame = () => startGame(generateInitialGameState());
+
+  const isProcessingTurn = isGameStarted && !gameState?.gameOver && !turnError;
+
   useEffect(() => {
-    if (!gameState || !isGameStarted || gameState.gameOver || isProcessingTurn)
-      return;
+    if (!gameState || !isProcessingTurn) return;
 
-    const playTurn = async () => {
-      setIsProcessingTurn(true);
-      await delay(1000);
-      await handleAITurn();
-      setIsProcessingTurn(false);
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const apiKey = getStoredApiKey();
+        if (!apiKey)
+          throw new Error("Add your OpenAI API key in Settings and retry.");
+        const next = await playAIStep(
+          gameState,
+          sessionId,
+          apiKey,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+
+        setGameState(next);
+        if (next.gameOver) saveGameToFile(next);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setTurnError(
+            error instanceof Error
+              ? error.message
+              : "Could not play the AI turn.",
+          );
+        }
+      }
+    }, 1000);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
     };
-
-    playTurn();
-  }, [
-    gameState?.currentTeam,
-    gameState?.gameOver,
-    isProcessingTurn,
-    isGameStarted,
-  ]);
+  }, [gameState, isProcessingTurn, sessionId]);
 
   const handleApiKeySubmit = () => {
     setApiKeyDialogOpen(false);
@@ -139,255 +114,6 @@ export default function Home() {
       setDialogOpen(true);
     }
   };
-
-  async function handleAITurn() {
-    const apiKey = getStoredApiKey();
-    if (!apiKey) {
-      console.error("No API key found");
-      return;
-    }
-
-    if (!gameState || gameState.gameOver) return;
-
-    // If no lastClue, get a new clue
-    if (isTurnEnded) {
-      setIsTurnEnded(false);
-      const path = isO1 ? "/api/o1" : "/api/gpt";
-      const clueResponse = await fetch(path, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-API-Key": apiKey,
-        },
-        body: JSON.stringify({ role: "CLUE_GIVER", sessionId, gameState }),
-      });
-
-      if (clueResponse.status !== 200) {
-        console.error("Error getting clue from AI");
-        return;
-      }
-
-      let clueDataFinal;
-      if (isO1) {
-        const { response: clueData } = (await clueResponse.json()) as {
-          response: ClueResponse | string;
-        };
-        const clueDataString =
-          typeof clueData === "string"
-            ? clueData.replace(/^```json\n|\n```$/g, "")
-            : JSON.stringify(clueData);
-        clueDataFinal =
-          typeof clueData === "string" ? JSON.parse(clueDataString) : clueData;
-      } else {
-        // GPT-4 response handling
-        const { response } = await clueResponse.json();
-        clueDataFinal = response;
-      }
-
-      const currentTurn: GameTurn = {
-        team: gameState.currentTeam,
-        clue: {
-          word: clueDataFinal.word,
-          number: clueDataFinal.number,
-          reasoning: clueDataFinal.reasoning,
-        },
-        guesses: [],
-      };
-
-      setGameState((prev) => ({
-        ...prev!,
-        lastClue: currentTurn.clue,
-        history: [...prev!.history, currentTurn],
-      }));
-
-      await delay(1500);
-      return;
-    }
-
-    const currentTurn = gameState.history[gameState.history.length - 1];
-    const maxGuesses =
-      gameState.lastClue?.number != 0 ? (gameState.lastClue?.number ?? 1) : 100;
-
-    // Make guesses up to maxGuesses times
-    for (let i = 0; i < maxGuesses + 1; i++) {
-      // Skip if we've already made all guesses
-      if (
-        currentTurn.guesses.length >= maxGuesses + 1 ||
-        isTurnEnded ||
-        isGameEnded
-      )
-        break;
-
-      // Get next guess from AI
-      const path = isO1 ? "/api/o1" : "/api/gpt";
-      const guessResponse = await fetch(path, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-API-Key": apiKey,
-        },
-        body: JSON.stringify({ role: "GUESSER", sessionId, gameState }),
-      });
-
-      if (guessResponse.status !== 200) {
-        console.error("Error getting guess from AI");
-        return;
-      }
-
-      let guessDataFinal;
-      if (isO1) {
-        const { response: guessData } = (await guessResponse.json()) as {
-          response: GuessResponse | string;
-        };
-        const guessDataString =
-          typeof guessData === "string"
-            ? guessData.replace(/^```json\n|\n```$/g, "")
-            : JSON.stringify(guessData);
-        guessDataFinal =
-          typeof guessData === "string"
-            ? JSON.parse(guessDataString)
-            : guessData;
-      } else {
-        // GPT-4o response handling
-        const { response } = await guessResponse.json();
-        guessDataFinal = response;
-      }
-
-      // Handle skip (only allowed after at least one guess)
-      if (guessDataFinal.skip && currentTurn.guesses.length > 0) {
-        currentTurn.guesses.push({ word: "SKIP", wasCorrect: false });
-        setIsTurnEnded(true);
-        setGameState((prev) => ({
-          ...prev!,
-          currentTeam: prev!.currentTeam === "red" ? "blue" : "red",
-          lastClue: undefined,
-          history: prev!.history.map((turn, i) =>
-            i === prev!.history.length - 1 ? currentTurn : turn,
-          ),
-        }));
-        return;
-      }
-
-      // Process the guess
-      const cardIndex = gameState.cards.findIndex(
-        (card) =>
-          card.word.toLowerCase() === guessDataFinal.words.toLowerCase(),
-      );
-
-      if (cardIndex !== -1) {
-        const card = gameState.cards[cardIndex];
-        if (!card.revealed) {
-          const wasCorrect = card.type === gameState.currentTeam;
-          currentTurn.guesses.push({
-            word: guessDataFinal.words,
-            wasCorrect: wasCorrect,
-            reasoning: guessDataFinal.reasoning,
-          });
-
-          await delay(1000);
-          handleCardClick(cardIndex);
-
-          // If guess was wrong, end turn
-          if (!wasCorrect) {
-            setIsTurnEnded(true);
-            return;
-          }
-        }
-      }
-
-      await delay(1500); // Delay between guesses
-    }
-
-    // End turn after all guesses are made
-    if (currentTurn.guesses.length >= maxGuesses) {
-      setIsTurnEnded(true);
-      setGameState((prev) => ({
-        ...prev!,
-        currentTeam: prev!.currentTeam === "red" ? "blue" : "red",
-        lastClue: undefined,
-        history: prev!.history.map((turn, i) =>
-          i === prev!.history.length - 1 ? currentTurn : turn,
-        ),
-      }));
-    }
-  }
-
-  function handleCardClick(index: number) {
-    if (!gameState || gameState.cards[index].revealed || gameState.gameOver)
-      return;
-
-    setGameState((prev) => {
-      if (!prev) return prev;
-
-      const newCards = [...prev.cards];
-      newCards[index] = { ...newCards[index], revealed: true };
-
-      const cardType = newCards[index].type;
-      let gameOver = false;
-      let winner = prev.winner;
-      let newCurrentTeam = prev.currentTeam;
-
-      // Handle assassin card
-      if (cardType === "assassin") {
-        gameOver = true;
-        winner = prev.currentTeam === "red" ? "blue" : "red";
-        setIsGameEnded(true);
-      }
-      // Handle regular scoring
-      else {
-        const newRedScore = prev.redScore + (cardType === "red" ? 1 : 0);
-        const newBlueScore = prev.blueScore + (cardType === "blue" ? 1 : 0);
-
-        // Check for win conditions
-        if (newRedScore === 9) {
-          gameOver = true;
-          winner = "red";
-          setIsGameEnded(true);
-        } else if (newBlueScore === 8) {
-          gameOver = true;
-          winner = "blue";
-          setIsGameEnded(true);
-        }
-
-        // Switch turns if wrong card is picked
-        if (cardType !== prev.currentTeam) {
-          newCurrentTeam = prev.currentTeam === "red" ? "blue" : "red";
-        }
-
-        const newState = {
-          ...prev,
-          cards: newCards,
-          redScore: newRedScore,
-          blueScore: newBlueScore,
-          currentTeam: newCurrentTeam,
-          gameOver,
-          winner,
-        };
-
-        // Save game if it's over
-        if (gameOver) {
-          saveGameToFile(newState);
-        }
-
-        return newState;
-      }
-
-      // Return state for assassin case
-      const finalState = {
-        ...prev,
-        cards: newCards,
-        gameOver,
-        winner,
-      };
-
-      // Save game if it's over (assassin case)
-      if (gameOver) {
-        saveGameToFile(finalState);
-      }
-
-      return finalState;
-    });
-  }
 
   const replayTestGame = async () => {
     setIsReplaying(true);
@@ -524,7 +250,7 @@ export default function Home() {
             <HomeIcon className="w-5 h-5" />
           </button>
 
-          {process.env.NEXT_PUBLIC_ENVIRONMENT === "production" && (
+          {!isGameStarted && (
             <button
               onClick={replayTestGame}
               className="hidden md:block fixed right-4 top-4 inline-flex items-center justify-center rounded-xl
@@ -549,42 +275,31 @@ export default function Home() {
               </p>
             </div>
             <div className="flex gap-4">
-              {!isGameStarted &&
-                !isReplaying &&
-                process.env.NEXT_PUBLIC_ENVIRONMENT === "production" && (
-                  <>
-                    <button
-                      onClick={handleCustomClick}
-                      className="hidden md:inline-flex items-center justify-center rounded-xl
+              {!isGameStarted && !isReplaying && (
+                <>
+                  <button
+                    onClick={handleCustomClick}
+                    className="hidden md:inline-flex items-center justify-center rounded-xl
                              bg-gradient-to-r from-indigo-600 to-blue-600 
                              px-4 py-2 text-sm font-semibold text-white shadow-sm 
                              hover:from-indigo-500 hover:to-blue-500
                              transition-all duration-200"
-                    >
-                      Custom
-                    </button>
-                    <button
-                      onClick={handleStartClick}
-                      className="hidden md:inline-flex items-center justify-center rounded-xl
+                  >
+                    Custom
+                  </button>
+                  <button
+                    onClick={handleStartClick}
+                    className="hidden md:inline-flex items-center justify-center rounded-xl
                              bg-gradient-to-r from-indigo-600 to-blue-600 
                              px-4 py-2 text-sm font-semibold text-white shadow-sm 
                              hover:from-indigo-500 hover:to-blue-500
                              transition-all duration-200"
-                    >
-                      Start Game
-                    </button>
-                    <div className="hidden md:flex items-center gap-2 rounded-xl p-2">
-                      <p className="text-sm font-bold">gpt-4o</p>
-                      <Switch
-                        checked={isO1}
-                        onCheckedChange={setIsO1}
-                        className="border-2 border-gray-300"
-                      />
-                      <p className="text-sm font-bold">o1</p>
-                    </div>
-                  </>
-                )}
-              {process.env.NEXT_PUBLIC_ENVIRONMENT === "production" && (
+                  >
+                    Start Game
+                  </button>
+                </>
+              )}
+              {!isGameStarted && (
                 <button
                   onClick={replayTestGame}
                   className="inline-flex md:hidden items-center justify-center rounded-xl
@@ -598,6 +313,20 @@ export default function Home() {
                 </button>
               )}
             </div>
+            {turnError && (
+              <div
+                role="alert"
+                className="flex items-center gap-3 text-sm text-red-700"
+              >
+                <span>{turnError}</span>
+                <button
+                  className="rounded-lg border border-red-300 px-3 py-1 font-semibold"
+                  onClick={() => setTurnError(null)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             <CustomGameDialog
               open={dialogOpen}
               onOpenChange={setDialogOpen}
@@ -618,7 +347,7 @@ export default function Home() {
                 </div>
               </div>
               <div className="md:block hidden text-sm">
-                {isProcessingTurn && !isGameEnded ? (
+                {isProcessingTurn ? (
                   <div className="flex items-center gap-2 animate-pulse">
                     <div
                       className={`h-2 w-2 rounded-full ${gameState?.currentTeam === "red" ? "bg-red-500" : "bg-blue-500"}`}
@@ -635,7 +364,8 @@ export default function Home() {
                     </span>
                   </div>
                 ) : (
-                  !isGameEnded && (
+                  !gameState.gameOver &&
+                  !turnError && (
                     <div className="flex items-center gap-2">
                       <div
                         className={`h-2 w-2 rounded-full ${

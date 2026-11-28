@@ -76,9 +76,14 @@ export default function CustomGameDialog({
   };
 
   const handleDone = () => {
-    const words = wordGrid.filter((word) => word.trim() !== "");
+    const words = wordGrid.map((word) => word.trim()).filter(Boolean);
     if (words.length !== 25) {
       alert("Please fill all 25 words");
+      return;
+    }
+
+    if (new Set(words.map((word) => word.toLowerCase())).size !== 25) {
+      alert("Please use 25 different words");
       return;
     }
 
@@ -95,7 +100,7 @@ export default function CustomGameDialog({
       return;
     }
 
-    onStartCustomGame(wordGrid, colorGrid);
+    onStartCustomGame(words, colorGrid);
   };
 
   return (
