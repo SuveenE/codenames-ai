@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "dependencies": {
     "@next/third-parties": "16.4.6",
