@@ -18,8 +18,11 @@ export default function GameHistory({ history, winner }: GameHistoryProps) {
 
   useEffect(() => {
     setSelectedRedTurn(redTurns.length - 1);
+  }, [redTurns.length]);
+
+  useEffect(() => {
     setSelectedBlueTurn(blueTurns.length - 1);
-  }, [history]);
+  }, [blueTurns.length]);
 
   return (
     <div className="bg-neutral-100 rounded-lg p-4 h-fit min-w-[360px] md:min-w-[500px]">

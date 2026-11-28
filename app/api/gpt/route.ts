@@ -1,102 +1,94 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
-import { GameState } from "@/types/game";
-import { getSystemPrompt, generatePrompt } from "@/utils/prompts";
-import { ClueResponseSchema, GuessResponseSchema } from "@/types/requests";
-import { zodResponseFormat } from "openai/helpers/zod";
-import { delay } from "@/utils/gameUtils";
 import { observeOpenAI } from "langfuse";
-
-const MAX_RETRIES = 2;
-
-const createOpenAIClient = async (
-  role: "CLUE_GIVER" | "GUESSER",
-  sessionId: string,
-  gameState: GameState,
-  apiKey: string,
-) => {
-  return observeOpenAI(
-    new OpenAI({
-      apiKey: apiKey,
-    }),
-    {
-      generationName: role === "CLUE_GIVER" ? "clue giver" : "guesser",
-      metadata: {
-        currentTeam: gameState.currentTeam,
-      },
-      sessionId: sessionId,
-    },
-  );
-};
+import { zodResponseFormat } from "openai/helpers/zod";
+import { generatePrompt, getSystemPrompt } from "@/utils/prompts";
+import {
+  ClueResponseSchema,
+  GameRequestSchema,
+  GuessResponseSchema,
+} from "@/types/requests";
 
 export async function POST(request: Request) {
+  const apiKey = request.headers.get("X-API-Key")?.trim();
+  if (!apiKey) {
+    return NextResponse.json(
+      { error: "An OpenAI API key is required." },
+      { status: 401 },
+    );
+  }
+
+  const body: unknown = await request.json().catch(() => null);
+  const parsed = GameRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "The game request is invalid." },
+      { status: 400 },
+    );
+  }
+  const { role, sessionId, gameState } = parsed.data;
+
   try {
-    const apiKey = request.headers.get("X-API-Key");
-    if (!apiKey) {
+    const client = new OpenAI({ apiKey, timeout: 60_000 });
+    const openai =
+      process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY
+        ? observeOpenAI(client, {
+            generationName: role === "CLUE_GIVER" ? "clue giver" : "guesser",
+            metadata: { currentTeam: gameState.currentTeam },
+            sessionId,
+          })
+        : client;
+    const completion = await openai.beta.chat.completions.parse(
+      {
+        model: process.env.CODENAMES_OPENAI_MODEL || "gpt-6.2-sol",
+        messages: [
+          { role: "system", content: getSystemPrompt(role) },
+          { role: "user", content: generatePrompt(parsed.data) },
+        ],
+        response_format: zodResponseFormat(
+          role === "CLUE_GIVER" ? ClueResponseSchema : GuessResponseSchema,
+          "response",
+        ),
+        store: false,
+      },
+      { signal: request.signal },
+    );
+
+    const response = completion.choices[0]?.message.parsed;
+    if (!response) {
       return NextResponse.json(
-        { error: "API key is required" },
-        { status: 401 },
+        { error: "The model did not return a playable response." },
+        { status: 502 },
       );
     }
-
-    const body = await request.json();
-    const {
-      role,
-      sessionId,
-      gameState,
-    }: {
-      role: "CLUE_GIVER" | "GUESSER";
-      sessionId: string;
-      gameState: GameState;
-    } = body;
-
-    const openai = await createOpenAIClient(role, sessionId, gameState, apiKey);
-
-    const prompt = generatePrompt(role, gameState);
-
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      try {
-        const completion = await openai.beta.chat.completions.parse({
-          model: "gpt-4o",
-          messages: [
-            {
-              role: "system",
-              content: getSystemPrompt(role),
-            },
-            {
-              role: "user",
-              content: prompt,
-            },
-          ],
-          temperature: 0.7,
-          response_format: zodResponseFormat(
-            role === "CLUE_GIVER" ? ClueResponseSchema : GuessResponseSchema,
-            "response",
-          ),
-        });
-
-        return NextResponse.json({
-          response: completion.choices[0].message.parsed,
-        });
-      } catch (error) {
-        console.error(
-          `GPT API Error (attempt ${attempt + 1}/${MAX_RETRIES + 1}):`,
-          error,
+    return NextResponse.json({ response });
+  } catch (error) {
+    if (error instanceof OpenAI.APIError) {
+      if (error.status === 401) {
+        return NextResponse.json(
+          { error: "OpenAI rejected the API key. Check Settings and retry." },
+          { status: 401 },
         );
-        await delay(1000);
-        if (attempt === MAX_RETRIES) break;
+      }
+      if (error.status === 403 || error.status === 404) {
+        return NextResponse.json(
+          { error: "OpenAI denied access to the configured model." },
+          { status: 403 },
+        );
+      }
+      if (error.status === 429) {
+        return NextResponse.json(
+          {
+            error:
+              "OpenAI reached a rate or quota limit. Check your account and retry.",
+          },
+          { status: 429 },
+        );
       }
     }
-
     return NextResponse.json(
-      { error: "Failed to process request after multiple attempts" },
-      { status: 500 },
-    );
-  } catch (error) {
-    console.error("Request processing error:", error);
-    return NextResponse.json(
-      { error: "Failed to process request" },
-      { status: 500 },
+      { error: "Could not get a response from OpenAI. Try again." },
+      { status: 502 },
     );
   }
 }
