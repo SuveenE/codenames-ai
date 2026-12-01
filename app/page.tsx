@@ -14,7 +14,7 @@ import GameHistory from "@/components/GameHistory";
 import GitHubLink from "@/components/GitHubLink";
 import CustomGameDialog from "@/components/CustomGameDialog";
 import testGame from "@/data/testGame2.json";
-import { getStoredApiKey } from "@/utils/encryption";
+import { clearLegacyApiKey, getApiKey } from "@/utils/apiKey";
 import ApiKeyDialog from "@/components/ApiKeyDialog";
 import { SettingsIcon, HomeIcon } from "lucide-react";
 
@@ -33,6 +33,7 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
+    clearLegacyApiKey();
     setGameState(generateInitialGameState());
   }, []);
 
@@ -57,7 +58,7 @@ export default function Home() {
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const apiKey = getStoredApiKey();
+        const apiKey = getApiKey();
         if (!apiKey)
           throw new Error("Add your OpenAI API key in Settings and retry.");
         const next = await playAIStep(
@@ -98,7 +99,7 @@ export default function Home() {
   };
 
   const handleStartClick = () => {
-    if (!getStoredApiKey()) {
+    if (!getApiKey()) {
       setPendingAction("start");
       setApiKeyDialogOpen(true);
     } else {
@@ -107,7 +108,7 @@ export default function Home() {
   };
 
   const handleCustomClick = () => {
-    if (!getStoredApiKey()) {
+    if (!getApiKey()) {
       setPendingAction("custom");
       setApiKeyDialogOpen(true);
     } else {

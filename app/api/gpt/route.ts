@@ -9,6 +9,42 @@ import {
   GuessResponseSchema,
 } from "@/types/requests";
 
+const MAX_REQUEST_BYTES = 1024 * 1024;
+
+async function readGameRequest(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) return { kind: "invalid" } as const;
+
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      size += value.byteLength;
+      if (size > MAX_REQUEST_BYTES) {
+        void reader.cancel().catch(() => {});
+        return { kind: "too-large" } as const;
+      }
+      chunks.push(value);
+    }
+
+    const body: unknown = JSON.parse(
+      Buffer.concat(chunks, size).toString("utf8"),
+    );
+    const parsed = GameRequestSchema.safeParse(body);
+    return parsed.success
+      ? ({ kind: "valid", data: parsed.data } as const)
+      : ({ kind: "invalid" } as const);
+  } catch {
+    return { kind: "invalid" } as const;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(request: Request) {
   const apiKey = request.headers.get("X-API-Key")?.trim();
   if (!apiKey) {
@@ -18,9 +54,14 @@ export async function POST(request: Request) {
     );
   }
 
-  const body: unknown = await request.json().catch(() => null);
-  const parsed = GameRequestSchema.safeParse(body);
-  if (!parsed.success) {
+  const parsed = await readGameRequest(request);
+  if (parsed.kind === "too-large") {
+    return NextResponse.json(
+      { error: "The game request exceeds 1 MiB." },
+      { status: 413 },
+    );
+  }
+  if (parsed.kind === "invalid") {
     return NextResponse.json(
       { error: "The game request is invalid." },
       { status: 400 },
@@ -38,7 +79,7 @@ export async function POST(request: Request) {
             sessionId,
           })
         : client;
-    const completion = await openai.beta.chat.completions.parse(
+    const completion = await openai.chat.completions.parse(
       {
         model: process.env.CODENAMES_OPENAI_MODEL || "gpt-6.2-sol",
         messages: [

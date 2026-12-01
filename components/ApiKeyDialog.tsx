@@ -6,7 +6,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { useState, useEffect } from "react";
-import { storeApiKey, getStoredApiKey, deleteApiKey } from "@/utils/encryption";
+import { getApiKey, setApiKey } from "@/utils/apiKey";
 
 interface ApiKeyDialogProps {
   open: boolean;
@@ -19,27 +19,28 @@ export default function ApiKeyDialog({
   onOpenChange,
   onSubmit,
 }: ApiKeyDialogProps) {
-  const [apiKey, setApiKey] = useState("");
+  const [apiKey, setInput] = useState("");
   const [hasStoredKey, setHasStoredKey] = useState(false);
 
   useEffect(() => {
     if (open) {
-      const storedKey = getStoredApiKey();
+      const storedKey = getApiKey();
       setHasStoredKey(!!storedKey);
-      setApiKey(""); // Clear input when dialog opens
+      setInput(""); // Clear input when dialog opens
     }
   }, [open]);
 
   const handleSubmit = () => {
     if (!apiKey.trim()) return;
-    storeApiKey(apiKey.trim());
+    setApiKey(apiKey.trim());
+    setInput("");
     onSubmit();
   };
 
   const handleDelete = () => {
-    deleteApiKey();
+    setApiKey(null);
     setHasStoredKey(false);
-    setApiKey("");
+    setInput("");
   };
 
   return (
@@ -49,8 +50,8 @@ export default function ApiKeyDialog({
           <DialogTitle>OpenAI API Key Settings</DialogTitle>
           <DialogDescription>
             {hasStoredKey
-              ? "Update your stored API key or enter a new one."
-              : "Enter your OpenAI API key to start playing."}
+              ? "Update or delete the API key for this page."
+              : "Enter your OpenAI API key. It stays in memory until you reload or close this page."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 py-4">
@@ -59,7 +60,7 @@ export default function ApiKeyDialog({
               <div className="flex items-center justify-between mb-4">
                 <div className="text-sm text-green-600 flex items-center gap-2">
                   <div className="w-2 h-2 rounded-full bg-green-500" />
-                  API key is stored
+                  API key is set
                 </div>
                 <button
                   onClick={handleDelete}
@@ -88,7 +89,7 @@ export default function ApiKeyDialog({
               type="password"
               placeholder={hasStoredKey ? "Enter new API key..." : "sk-..."}
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={(e) => setInput(e.target.value)}
               className="w-full p-2 border rounded-md"
             />
             <p className="text-xs text-gray-500">

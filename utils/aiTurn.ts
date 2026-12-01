@@ -33,7 +33,8 @@ export async function playAIStep(
   if (!state.lastClue) {
     const parsed = ClueEnvelopeSchema.safeParse(body);
     if (!parsed.success) throw new Error("The model returned an invalid clue.");
-    const clue = parsed.data.response;
+    const { word, number, reasoning } = parsed.data.response;
+    const clue = { word, number, reasoning: reasoning ?? undefined };
     const remaining = state.cards.filter(
       (card) => !card.revealed && card.type === state.currentTeam,
     ).length;
@@ -96,7 +97,7 @@ export async function playAIStep(
   const wasCorrect = card.type === state.currentTeam;
   const guesses = [
     ...turn.guesses,
-    { word: card.word, wasCorrect, reasoning: guess.reasoning },
+    { word: card.word, wasCorrect, reasoning: guess.reasoning ?? undefined },
   ];
   const redScore = state.redScore + Number(card.type === "red");
   const blueScore = state.blueScore + Number(card.type === "blue");
