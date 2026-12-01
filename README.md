@@ -42,7 +42,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-Select **Watch Gameplay** to play the saved replay without an API key. To run a live game, open **Start Game** or **Custom** on desktop and enter an OpenAI API key. The browser stores the key in local storage. Use **Settings** to update or remove it.
+Select **Watch Gameplay** to play the saved replay without an API key. To run a live game, open **Start Game** or **Custom** on desktop and enter an OpenAI API key. The key stays in page memory until you reload or close the page. Use **Settings** to update or remove it.
 
 Set `CODENAMES_OPENAI_MODEL` in `.env.local` to change the live game model. The default is `gpt-6.2-sol`. Choose a model with Chat Completions and Structured Outputs support.
 
